@@ -47,6 +47,7 @@ Thumbs.db
 data/processed/*.parquet
 data/processed/*.csv
 
-# Local agent tooling
+# Local agent tooling & video deliverable (submitted separately)
 .agents/
 skills-lock.json
+deliverables/

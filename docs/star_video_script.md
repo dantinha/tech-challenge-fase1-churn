@@ -1,58 +1,72 @@
-# Roteiro de Apresentação (Vídeo de 5 Minutos — Método STAR)
+# Roteiro Sincronizado para Narração — Vídeo STAR (4m 50s)
 
-> **Dica de gravação:** Abra no navegador ou terminal antes de gravar:
-> 1. O repositório GitHub com a árvore de pastas (`src/`, `notebooks/`, `tests/`, `models/`, `docs/`).
-> 2. O notebook `02_modeling_and_evaluation.ipynb` renderizado (gráficos de ROC e comparação).
-> 3. A API FastAPI rodando localmente (ou na nuvem) na aba do Swagger (`http://localhost:8000/docs`).
-> 4. Um terminal para rodar `uv run pytest` rapidamente ao vivo (ou mostrar o resultado já executado).
+> **Como usar:** Dê play no arquivo [`deliverables/tech_challenge_star_video.mp4`](../deliverables/tech_challenge_star_video.mp4) (4 min 50 s, Full HD 1080p, sem áudio) e leia o texto correspondente a cada marcação de tempo. O ritmo de leitura natural (~130 palavras/minuto) encaixa exatamente nas transições visuais do vídeo.
 
 ---
 
-## ⏱️ [0:00 – 0:50] S — Situation (Situação e Contexto de Negócio)
-**Tela sugerida:** Capa / README do repositório ou notebook `01_eda_and_baseline.ipynb`.
+## 🟦 [S] Situation — Situação e Contexto (00:00 – 00:50)
 
+### 🎬 00:00 – 00:22 · Capa e Problema de Negócio
 > "Olá! Eu sou o Gabriel Dantas e vou apresentar a nossa solução para o **Tech Challenge da Fase 1 da Pós Tech FIAP**.
 >
-> O problema de negócio que enfrentamos é crítico para operadoras de telecomunicações: **a perda acelerada de clientes (Churn)**. Como conquistar um novo cliente custa muito mais caro do que reter um atual, a diretoria precisa identificar antecipadamente quem está em risco de cancelamento.
->
-> Para resolver isso, utilizamos a base clássica *Telco Customer Churn* da IBM com **7.043 registros e 21 atributos**. Logo na análise exploratória identificamos três pontos-chave: primeiro, um **desbalanceamento de 26,5% de churn**; segundo, valores em branco na coluna `TotalCharges` para clientes recém-chegados (`tenure = 0`); e terceiro, uma concentração fortíssima de cancelamentos em **contratos mensais (`Month-to-month`)** e nos primeiros meses de relacionamento."
+> O problema de negócio que enfrentamos é crítico para operadoras de telecomunicações: a **perda acelerada de clientes**, o chamado *Churn*. Como conquistar um novo assinante custa muito mais caro do que reter um cliente ativo, a diretoria precisa antecipar quem está em risco de saída."
+
+### 🎬 00:22 – 00:36 · EDA Parte 1 (Contratos, Tenure e Limpeza)
+> "Trabalhamos com o dataset *IBM Telco Customer Churn*, com **7.043 registros e 21 atributos**. Na análise exploratória identificamos três pontos centrais: um desbalanceamento de **26,54% de churn**, `11` valores em branco em `TotalCharges` para clientes com `tenure` igual a zero, e uma evasão acima de **42%** concentrada em contratos mensais."
+
+### 🎬 00:36 – 00:50 · EDA Parte 2 (Internet e Mensalidade)
+> "Também observamos que clientes com internet de **fibra óptica** e mensalidades mais altas — entre 70 e 105 dólares — cancelam em ritmo bem superior, desenhando um perfil claro de risco logo nos primeiros meses."
 
 ---
 
-## ⏱️ [0:50 – 1:40] T — Task (Tarefa e Objetivos Técnicos)
-**Tela sugerida:** `docs/ml_canvas.md` e estrutura de pastas no VS Code (`src/`, `notebooks/`, `tests/`, `models/`, `docs/`).
+## 🟨 [T] Task — Tarefa e Objetivos Técnicos (00:50 – 01:40)
 
-> "Nossa tarefa foi construir um **pipeline preditivo de ponta a ponta**, aplicando boas práticas de engenharia de software desde a experimentação até a inferência em API REST.
+### 🎬 00:50 – 01:15 · ML Canvas e Custo Assimétrico
+> "No nosso **ML Canvas**, definimos que acurácia isolada seria enganosa pelo desbalanceamento da base e pelo custo assimétrico de negócio: perder um cliente por Falso Negativo custa cerca de 600 dólares de LTV, contra 40 dólares de uma ação de retenção.
 >
-> No nosso **ML Canvas**, definimos que a acurácia isolada seria enganosa pelo desbalanceamento dos dados e pelo custo assimétrico do negócio: perder um cliente que ia cancelar (Falso Negativo) custa muito mais caro que oferecer um benefício de retenção (Falso Positivo). Por isso, adotamos **ROC-AUC** e **F1-Score/Recall** como métricas principais.
->
-> Tecnicamente, os objetivos foram: comparar três famílias no Scikit-Learn (Regressão Logística como baseline, Random Forest e rede neural MLPClassifier) com validação cruzada estratificada, refatorar o código produtivo para módulos em `src/`, garantir testes automatizados com `pytest` e servir o modelo campeão via **FastAPI**."
+> Por isso, adotamos **ROC-AUC** e **F1-Score/Recall** como métricas principais, além de classificar as predições em faixas acionáveis de risco — Baixo, Médio e Alto — validadas em um **holdout estratificado de 20%**."
 
----
-
-## ⏱️ [1:40 – 3:30] A — Action (Decisões Técnicas e Arquitetura)
-**Tela sugerida:** Passar brevemente por `src/data/preprocessing.py`, `src/models/train.py`, `notebooks/02_modeling_and_evaluation.ipynb` e `src/api/app.py`.
-
-> "Sobre as decisões técnicas tomadas em cada etapa:
->
-> **1. Limpeza e Prevenção de Data Leakage:** Na pasta `src/data/`, separamos imediatamente **20% de holdout estratificado** intocado e encapsulamos toda a imputação (mediana para numéricos, corrigindo os vazios de `TotalCharges`), padronização (`StandardScaler`) e `OneHotEncoder(handle_unknown='ignore')` dentro de um único **`Pipeline` do Scikit-Learn**. Isso garante que a API em produção receba o JSON bruto exatamente como vem do CRM, sem duplicar lógica de transformação.
->
-> **2. Modelagem e Validação Cruzada:** Em `src/models/train.py`, aplicamos **Stratified 5-Fold Cross Validation** com semente fixa (`42`) comparando os três modelos. Um insight muito rico desse experimento: o `MLPClassifier` teve a maior acurácia (`78,9%`), mas como não suporta balanceamento nativo de classes no Scikit-Learn, deixou escapar mais da metade dos cancelamentos (`Recall` de apenas `48,4%`). Já o **Random Forest** com `class_weight='balanced'` atingiu o maior **ROC-AUC** em validação cruzada (`0.8464`) e no teste (`0.8419`), além do maior **F1-Score (`0.6215`)**, capturando **77,3%** dos clientes que realmente cancelariam. Por isso ele foi selecionado e salvo em `models/champion_model.joblib`.
->
-> **3. Engenharia, API e Testes:** Modularizamos a API em `src/api/` usando **FastAPI** e validação estrita com **Pydantic**, expondo os endpoints `/health` e `/predict` — que devolve não só a predição binária, mas também a probabilidade contínua e a faixa de risco acionável (`Baixo`, `Médio`, `Alto`). Também escrevemos **23 testes unitários e de integração com `pytest`**, alcançando **94% de cobertura**, além de pipeline de CI no GitHub Actions com `ruff` e validação de container Docker."
+### 🎬 01:15 – 01:40 · Arquitetura Modular e Repositório
+> "Estruturamos o repositório separando claramente experimentação em `notebooks/` e código produtivo em `src/`, com gerenciamento via `uv`, Python 3.12, `pyproject.toml`, `requirements.txt` espelhado e histórico limpo no GitHub com commits semânticos por etapa."
 
 ---
 
-## ⏱️ [3:30 – 4:55] R — Result (Resultados e Demonstração ao Vivo)
-**Tela sugerida:** Terminal com `pytest` verde + Swagger UI (`http://localhost:8000/docs`) executando `/health` e `/predict`.
+## 🟪 [A] Action — Decisões Técnicas e Engenharia (01:40 – 03:40)
 
-> "Vamos ver o resultado funcionando na prática:
-> *(Executa ou mostra o terminal com `uv run pytest`)* — Todos os **23 testes passam** com 94% de cobertura em `src/`.
+### 🎬 01:40 – 02:10 · Pré-processamento Imutável e Anti-Leakage
+> "Na camada de dados em `src/data/preprocessing.py`, aplicamos limpeza imutável sem alterar o DataFrame original e encapsulamos toda a imputação por mediana e moda, a padronização com `StandardScaler` e o `OneHotEncoder` dentro de um único **`Pipeline` do Scikit-Learn**.
 >
-> Agora na interface Swagger da nossa API FastAPI *(chama `GET /health`)*: `/health` retorna `status: ok` e `model_loaded: true`.
+> Essa decisão elimina qualquer *data leakage* entre folds e garante que a API em produção receba o JSON bruto do cliente exatamente como vem do CRM, inclusive tratando clientes novos sem histórico acumulado."
+
+### 🎬 02:10 – 02:27 · Benchmark 5-Fold CV e Seleção do Campeão
+> "Em `src/models/train.py`, comparamos três arquiteturas com validação cruzada estratificada de 5 folds e semente fixa 42: Regressão Logística como baseline, Random Forest e a rede neural `MLPClassifier`.
 >
-> E chamando `POST /predict` com o exemplo pré-configurado de um cliente com contrato mensal, fibra óptica, `tenure` de 2 meses e fatura alta *(clica em Execute no Swagger)*: a API retorna instantaneamente a probabilidade de churn, a classificação positiva e o risco **Alto**, pronta para disparar uma ação do time de retenção.
+> Aqui surgiu um insight importante: o MLP teve a maior acurácia bruta (`78,9%`), mas como não possui balanceamento nativo de classes, deixou escapar mais da metade dos cancelamentos reais (`Recall` de `48,4%`). Já o **Random Forest** balanceado venceu em **ROC-AUC (`0.8464` em CV e `0.8419` no teste)** e em **F1-Score (`0.6215`)**."
+
+### 🎬 02:27 – 02:45 · Curvas ROC e Reprodutibilidade CLI
+> "Nas curvas ROC sobrepostas no conjunto holdout vemos a consistência do modelo campeão, que captura **77,3% dos churns reais** reduzindo falsos alarmes frente ao baseline. Todo o treinamento é reprodutível via linha de comando salvando o pipeline em `models/champion_model.joblib`."
+
+### 🎬 02:45 – 03:10 · Interpretabilidade e Arquitetura FastAPI
+> "Analisando a importância das variáveis no Random Forest, contrato mensal, tempo de casa, cobranças e fibra óptica lideram o ranking, confirmando a EDA.
 >
-> Em impacto financeiro simulado no holdout, considerando um LTV médio de US$ 600 e custo de campanha de US$ 40, os 289 cancelamentos identificados pelo modelo campeão geram um benefício líquido positivo expressivo mesmo assumindo apenas 35% de conversão na retenção.
+> Para servir esse pipeline, construímos em `src/api/` uma API **FastAPI** com validação estrita via **Pydantic**, carregamento seguro no `lifespan` e os endpoints `/health` e `/predict`."
+
+### 🎬 03:10 – 03:40 · Testes Automatizados (Pytest) e CI/CD
+> "Na engenharia de qualidade, o linter `ruff` passa sem alertas e nossa suíte no `pytest` cobre pré-processamento, treino e integração da API com **23 testes aprovados e 94,27% de cobertura**. Além disso, configuramos **GitHub Actions** validando lint, testes e o build real do `Dockerfile` a cada push."
+
+---
+
+## 🟩 [R] Result — Resultados e Demonstração ao Vivo (03:40 – 04:50)
+
+### 🎬 03:40 – 04:25 · Demonstração ao Vivo no Swagger UI (`/docs`)
+> "Vamos ver o sistema funcionando ao vivo na documentação interativa **Swagger UI**:
+> *(Pausa breve enquanto expande `/health`)* — Ao executar `GET /health`, a API responde `200 OK` confirmando `model_loaded: true` e versão `1.0.0`.
 >
-> Por fim, documentamos todas as limitações, vieses éticos e métricas de subgrupos no nosso **Model Card** em `docs/model_card.md`. Muito obrigado!"
+> *(Quando abre `/predict`)* — Agora no endpoint `POST /predict`, enviamos primeiro um perfil crítico — contrato mensal, fibra óptica, `tenure` de 2 meses e mensalidade alta. A resposta volta instantaneamente com **`churn_prediction: Yes`**, probabilidade de **`91,08%`** e faixa de risco **`Alto`**.
+>
+> *(Quando altera para cliente estável)* — Ao simular um cliente de 64 meses com contrato de 2 anos e serviços completos de suporte, o modelo reclassifica imediatamente para **`No`** com risco **`Baixo`**, pronto para consumo pelo CRM."
+
+### 🎬 04:25 – 04:50 · Impacto Financeiro, Model Card e Encerramento
+> "Em impacto de negócio simulado no holdout, os 289 cancelamentos identificados pelo campeão — assumindo apenas 35% de conversão em retenção — representam um **benefício líquido estimado de +38.450 dólares** já descontando o custo da campanha.
+>
+> Todas as limitações e cuidados éticos estão registrados no nosso **Model Card**, e o repositório completo está disponível no GitHub. Muito obrigado!"
