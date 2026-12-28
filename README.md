@@ -84,6 +84,24 @@ uvicorn src.api.app:app --reload --host 0.0.0.0 --port 8000
 
 ---
 
+## Testes automatizados
+
+```bash
+uv run ruff check src tests
+uv run pytest --cov=src --cov-report=term-missing
+```
+
+A cobertura inclui ramificações e exige no mínimo 80%. Os testes usam dados
+sintéticos, downloads simulados e diretórios temporários para não depender de
+rede, dataset ou modelo previamente salvo. O teste de ponta a ponta treina os
+três candidatos e valida a persistência do modelo e do relatório de métricas.
+
+A suíte verifica os contratos da API, carregamento e liberação do modelo,
+estratificação e separação de treino/holdout, estatísticas de pré-processamento
+aprendidas apenas no treino, métricas com resultados conhecidos e limites de risco.
+
+---
+
 ## 📊 Resultados do Benchmark de Modelos
 
 Todos os modelos foram avaliados com **Holdout Estratificado (20%, `n=1.409`)** e **Stratified 5-Fold Cross Validation** (`RANDOM_SEED = 42`):

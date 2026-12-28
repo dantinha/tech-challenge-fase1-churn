@@ -1,6 +1,8 @@
 """Testes unitários para treinamento, validação cruzada e inferência de churn."""
 
+import json
 from pathlib import Path
+from unittest.mock import Mock
 
 import numpy as np
 import pandas as pd
@@ -107,15 +109,23 @@ def test_classify_risk_level_boundaries(prob: float, expected_tier: str) -> None
     assert classify_risk_level(prob) == expected_tier
 
 
+@pytest.mark.parametrize("dataset_exists", [True, False])
 def test_train_and_predict_end_to_end(
     synthetic_dataset: pd.DataFrame,
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    dataset_exists: bool,
 ) -> None:
     """Executa pipeline completo em diretório temporário e testa inferência do campeão."""
     raw_csv = tmp_path / "raw.csv"
-    model_path = tmp_path / "champion.joblib"
-    metrics_path = tmp_path / "metrics.json"
-    synthetic_dataset.to_csv(raw_csv, index=False)
+    model_path = tmp_path / "models" / "champion.joblib"
+    metrics_path = tmp_path / "reports" / "metrics.json"
+    if dataset_exists:
+        synthetic_dataset.to_csv(raw_csv, index=False)
+    downloader = Mock(
+        side_effect=lambda output_path: synthetic_dataset.to_csv(output_path, index=False)
+    )
+    monkeypatch.setattr("src.models.train.download_dataset", downloader)
 
     summary = train_and_select_champion(
         dataset_path=raw_csv,
@@ -126,6 +136,17 @@ def test_train_and_predict_end_to_end(
 
     assert model_path.exists()
     assert metrics_path.exists()
+    if dataset_exists:
+        downloader.assert_not_called()
+    else:
+        downloader.assert_called_once_with(output_path=raw_csv)
+    assert json.loads(metrics_path.read_text(encoding="utf-8")) == summary
+    assert summary["train_samples"] == 48
+    assert summary["test_samples"] == 12
+    assert len(summary["models_comparison"]) == 3
+    assert summary["champion_metrics"] == max(
+        summary["models_comparison"], key=lambda row: (row["cv_roc_auc"], row["cv_f1"])
+    )
     assert summary["champion_model"] in {
         "logistic_regression",
         "random_forest",
@@ -133,9 +154,7 @@ def test_train_and_predict_end_to_end(
     }
 
     loaded = load_champion_model(model_path)
-    sample_payload = {
-        col: synthetic_dataset.iloc[1][col] for col in ALL_INPUT_FEATURES
-    }
+    sample_payload = {col: synthetic_dataset.iloc[1][col] for col in ALL_INPUT_FEATURES}
     sample_payload["TotalCharges"] = 1194.0
 
     prediction = predict_churn(loaded, sample_payload)
@@ -149,3 +168,68 @@ def test_load_champion_model_raises_when_missing(tmp_path: Path) -> None:
     """Garante erro explícito ao tentar carregar modelo inexistente."""
     with pytest.raises(FileNotFoundError):
         load_champion_model(tmp_path / "inexistente.joblib")
+
+
+def test_select_champion_rejects_empty_results() -> None:
+    with pytest.raises(ValueError, match="vazia"):
+        select_champion([])
+
+
+def test_select_champion_respects_primary_metric_over_f1_and_holdout() -> None:
+    results = [
+        {"model_name": "a", "cv_roc_auc": 0.9, "cv_f1": 0.5, "test_roc_auc": 0.6},
+        {"model_name": "b", "cv_roc_auc": 0.8, "cv_f1": 0.9, "test_roc_auc": 1.0},
+    ]
+    assert select_champion(results)["model_name"] == "a"
+    assert select_champion(results, primary_metric="cv_f1")["model_name"] == "b"
+
+
+def test_holdout_metrics_match_known_predictions() -> None:
+    model = Mock()
+    model.predict.return_value = np.array([0, 1, 0, 1])
+    model.predict_proba.return_value = np.array([[0.9, 0.1], [0.6, 0.4], [0.4, 0.6], [0.1, 0.9]])
+    metrics = evaluate_on_holdout(model, pd.DataFrame({"x": range(4)}), pd.Series([0, 0, 1, 1]))
+    assert metrics == {
+        "test_roc_auc": 1.0,
+        "test_f1": 0.5,
+        "test_recall": 0.5,
+        "test_precision": 0.5,
+        "test_accuracy": 0.5,
+        "confusion_matrix": {"tn": 1, "fp": 1, "fn": 1, "tp": 1},
+    }
+
+
+@pytest.mark.parametrize("as_dataframe", [False, True])
+@pytest.mark.parametrize(
+    ("probability", "label", "risk"),
+    [(0.34999, 0, "Baixo"), (0.64999, 1, "Médio"), (1.0, 1, "Alto")],
+)
+def test_predict_preserves_input_and_uses_unrounded_risk(
+    synthetic_dataset: pd.DataFrame,
+    as_dataframe: bool,
+    probability: float,
+    label: int,
+    risk: str,
+) -> None:
+    frame = synthetic_dataset.iloc[[1]].copy()
+    frame = frame[list(reversed(frame.columns))]
+    original = frame.copy(deep=True)
+    model = Mock()
+    model.predict_proba.return_value = np.array([[1 - probability, probability]])
+    model.predict.return_value = np.array([label])
+    payload = frame if as_dataframe else frame.iloc[0].to_dict()
+    result = predict_churn(model, payload)
+    assert result == {
+        "churn_prediction": "Yes" if label else "No",
+        "churn_probability": round(probability, 4),
+        "risk_level": risk,
+        "model_version": MODEL_VERSION,
+    }
+    pd.testing.assert_frame_equal(frame, original)
+    if not as_dataframe:
+        assert payload == original.iloc[0].to_dict()
+    for method in (model.predict, model.predict_proba):
+        pd.testing.assert_frame_equal(
+            method.call_args.args[0].reset_index(drop=True),
+            original[ALL_INPUT_FEATURES].reset_index(drop=True),
+        )
