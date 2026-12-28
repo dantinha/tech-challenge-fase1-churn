@@ -1,13 +1,14 @@
 """Testes unitários para ingestão e pré-processamento de dados."""
 
 from pathlib import Path
+from unittest.mock import Mock
 
 import numpy as np
 import pandas as pd
 import pytest
 
-from src.config import ALL_INPUT_FEATURES, TARGET_COL
-from src.data.ingest import load_raw_dataset
+from src.config import ALL_INPUT_FEATURES, NUMERIC_FEATURES, TARGET_COL
+from src.data.ingest import download_dataset, load_raw_dataset
 from src.data.preprocessing import (
     build_preprocessor,
     clean_telco_dataframe,
@@ -155,9 +156,11 @@ def test_clean_telco_dataframe_removes_duplicate_customer_ids(
     sample_raw_df: pd.DataFrame,
 ) -> None:
     """Garante remoção de IDs duplicados preservando primeiro registro."""
-    df_with_dup = pd.concat([sample_raw_df, sample_raw_df.iloc[[0]]], ignore_index=True)
+    duplicate = sample_raw_df.iloc[[0]].copy()
+    duplicate["MonthlyCharges"] = 999.0
+    df_with_dup = pd.concat([sample_raw_df, duplicate], ignore_index=True)
     cleaned = clean_telco_dataframe(df_with_dup)
-    assert len(cleaned) == len(sample_raw_df)
+    pd.testing.assert_frame_equal(cleaned, clean_telco_dataframe(sample_raw_df))
 
 
 def test_split_features_target_returns_expected_columns_and_binary_y(
@@ -188,6 +191,12 @@ def test_split_train_test_is_stratified_and_reproducible(
     pd.testing.assert_series_equal(y_test_1, y_test_2)
     assert len(x_test_1) == 4
     assert len(x_train_1) == 16
+    assert set(x_train_1.index).isdisjoint(x_test_1.index)
+    assert set(x_train_1.index) | set(x_test_1.index) == set(large_df.index)
+    assert x_train_1.index.equals(y_train_1.index)
+    assert x_test_1.index.equals(y_test_1.index)
+    assert y_train_1.mean() == pytest.approx(0.4, abs=1 / len(y_train_1))
+    assert y_test_1.mean() == pytest.approx(0.4, abs=1 / len(y_test_1))
 
 
 def test_split_features_target_raises_on_missing_columns(
@@ -224,3 +233,88 @@ def test_load_raw_dataset_raises_on_missing_file(tmp_path: Path) -> None:
     missing = tmp_path / "nao_existe.csv"
     with pytest.raises(FileNotFoundError):
         load_raw_dataset(missing)
+
+
+@pytest.mark.parametrize("exists, force", [(False, False), (True, False), (True, True)])
+def test_download_dataset_respects_cache_and_force(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, exists: bool, force: bool
+) -> None:
+    output = tmp_path / "nested" / "raw.csv"
+    if exists:
+        output.parent.mkdir()
+        output.write_text("cached", encoding="utf-8")
+
+    def fake_download(url: str, destination: Path) -> None:
+        assert destination.parent.is_dir()
+        destination.write_text("downloaded", encoding="utf-8")
+
+    downloader = Mock(side_effect=fake_download)
+    monkeypatch.setattr("src.data.ingest.urllib.request.urlretrieve", downloader)
+    url = "https://example.test/dataset.csv"
+    assert download_dataset(url=url, output_path=output, force=force) == output
+    if exists and not force:
+        downloader.assert_not_called()
+        assert output.read_text(encoding="utf-8") == "cached"
+    else:
+        downloader.assert_called_once_with(url, output)
+        assert output.read_text(encoding="utf-8") == "downloaded"
+
+
+def test_download_dataset_propagates_network_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    downloader = Mock(side_effect=OSError("download indisponível"))
+    monkeypatch.setattr("src.data.ingest.urllib.request.urlretrieve", downloader)
+    output = tmp_path / "raw.csv"
+    with pytest.raises(OSError, match="download indisponível"):
+        download_dataset(output_path=output)
+    assert not output.exists()
+
+
+def test_load_raw_dataset_reads_csv(tmp_path: Path, sample_raw_df: pd.DataFrame) -> None:
+    path = tmp_path / "raw.csv"
+    sample_raw_df.to_csv(path, index=False)
+    pd.testing.assert_frame_equal(load_raw_dataset(path), sample_raw_df)
+
+
+def test_clean_dataframe_without_id_strips_text_and_removes_duplicates() -> None:
+    raw = pd.DataFrame(
+        {
+            "Contract": [" One year ", " One year ", " Two year "],
+            "SeniorCitizen": ["1", "1", "invalid"],
+            "tenure": ["12", "12", "invalid"],
+            "MonthlyCharges": ["45.5", "45.5", "invalid"],
+            "TotalCharges": ["546", "546", "invalid"],
+        }
+    )
+    expected = pd.DataFrame(
+        {
+            "Contract": ["One year", "Two year"],
+            "SeniorCitizen": [1, 0],
+            "tenure": [12.0, np.nan],
+            "MonthlyCharges": [45.5, np.nan],
+            "TotalCharges": [546.0, np.nan],
+        }
+    )
+    pd.testing.assert_frame_equal(clean_telco_dataframe(raw), expected)
+
+
+def test_preprocessor_uses_only_training_statistics(sample_raw_df: pd.DataFrame) -> None:
+    x_train, _ = split_features_target(clean_telco_dataframe(sample_raw_df))
+    preprocessor = build_preprocessor().fit(x_train)
+    holdout = x_train.iloc[[0]].copy()
+    holdout[NUMERIC_FEATURES] = [0, 10000, 100000, np.nan]
+    holdout["PaymentMethod"] = "Unseen payment"
+    original = holdout.copy(deep=True)
+
+    expected_train = x_train[NUMERIC_FEATURES].fillna(x_train[NUMERIC_FEATURES].median())
+    expected_holdout = holdout[NUMERIC_FEATURES].fillna(x_train[NUMERIC_FEATURES].median())
+    expected_scaled = (expected_holdout - expected_train.mean()) / expected_train.std(ddof=0)
+    transformed = preprocessor.transform(holdout)
+    np.testing.assert_allclose(transformed[:, : len(NUMERIC_FEATURES)], expected_scaled)
+    pd.testing.assert_frame_equal(holdout, original)
+    # Transformar o holdout não pode alterar a escala aprendida no treino.
+    np.testing.assert_allclose(
+        preprocessor.transform(x_train)[:, : len(NUMERIC_FEATURES)],
+        (expected_train - expected_train.mean()) / expected_train.std(ddof=0),
+    )
