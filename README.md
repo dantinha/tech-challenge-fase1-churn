@@ -7,6 +7,16 @@
 
 Projeto desenvolvido para o **Tech Challenge da Fase 1 — Pós Tech FIAP**, entregando um pipeline completo de Machine Learning clássico para predição de cancelamento de clientes (*Churn*) em telecomunicações, desde a análise exploratória até o modelo empacotado em produção via API REST.
 
+Envie os dados de um cliente para receber a predição de churn (`Yes` ou `No`),
+a probabilidade estimada e a faixa de risco. O pipeline aplica a mesma preparação
+de dados usada no treinamento antes de executar a inferência.
+
+- [Instalação e execução local](#-setup-e-execução-local)
+- [Execução com Docker](#execução-com-docker)
+- [Exemplos de uso da API](#-uso-da-api-rest-fastapi)
+- [Testes automatizados](#testes-automatizados)
+- [Benchmark dos modelos](#-resultados-do-benchmark-de-modelos)
+
 ---
 
 ## 📂 Estrutura do Repositório
@@ -51,6 +61,11 @@ Projeto desenvolvido para o **Tech Challenge da Fase 1 — Pós Tech FIAP**, ent
 
 ## 🚀 Setup e Execução Local
 
+Pré-requisitos: **Python 3.12**, Git e `uv` (opção 1) ou `pip` (opção 2).
+Execute os comandos na raiz do repositório. O modelo em
+`models/champion_model.joblib` já está versionado; não é necessário treinar para
+experimentar a API.
+
 ### Opção 1 — Usando `uv` (Recomendado)
 
 ```bash
@@ -59,28 +74,77 @@ git clone https://github.com/dantinha/tech-challenge-fase1-churn.git
 cd tech-challenge-fase1-churn
 
 # 2. Criar ambiente virtual Python 3.12 e instalar dependências
-uv sync --python 3.12
+uv sync --locked --python 3.12
 
 # 3. Executar testes automatizados com relatório de cobertura
 uv run pytest --cov=src --cov-report=term-missing
 
-# 4. (Opcional) Re-treinar os modelos e gerar novamente o artefato campeão
-uv run python -m src.models.train
-
-# 5. Subir a API FastAPI localmente
+# 4. Subir a API FastAPI localmente
 uv run uvicorn src.api.app:app --reload --host 0.0.0.0 --port 8000
 ```
 
+Mantenha esse terminal aberto e use outro para enviar as requisições dos exemplos.
+Para encerrar o servidor, pressione `Ctrl+C`.
+
 ### Opção 2 — Usando `pip` + `venv` padrão
 
-```bash
-python -m venv .venv
-# Windows: .venv\Scripts\activate | Linux/Mac: source .venv/bin/activate
-pip install -r requirements.txt
+Crie o ambiente com Python 3.12 e ative-o conforme seu sistema:
 
-pytest
-uvicorn src.api.app:app --reload --host 0.0.0.0 --port 8000
+```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
 ```
+
+No Windows PowerShell:
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+```
+
+Com o ambiente ativado:
+
+```bash
+python -m pip install -r requirements.txt
+python -m uvicorn src.api.app:app --reload --host 0.0.0.0 --port 8000
+```
+
+O `requirements.txt` contém as dependências de execução. Para executar os testes
+e o lint nessa opção, instale também as ferramentas de desenvolvimento:
+
+```bash
+python -m pip install pytest pytest-cov httpx ruff
+python -m pytest --cov=src --cov-report=term-missing
+```
+
+### Execução com Docker
+
+Com o Docker instalado e em execução, construa a imagem na raiz do projeto:
+
+```bash
+docker build -t telco-churn-api:local .
+docker run --rm --name telco-churn-api -p 8000:8000 telco-churn-api:local
+```
+
+A API estará disponível em `http://localhost:8000`. Use os mesmos exemplos de
+requisição abaixo. Para encerrar, pressione `Ctrl+C` ou execute em outro terminal:
+
+```bash
+docker stop telco-churn-api
+```
+
+### Treinar novamente os modelos
+
+```bash
+uv run python -m src.models.train
+```
+
+O comando compara Regressão Logística, Random Forest e MLP, seleciona o campeão
+por ROC-AUC de validação cruzada (desempate por F1) e sobrescreve
+`models/champion_model.joblib` e `models/model_comparison.json`.
+Se o CSV não existir em `data/raw/Telco-Customer-Churn.csv`, o treinamento tentará
+baixá-lo. Reinicie a API após o treino para carregar o novo artefato; se estiver
+usando Docker, reconstrua a imagem e recrie o container.
 
 ---
 
@@ -118,13 +182,18 @@ Todos os modelos foram avaliados com **Holdout Estratificado (20%, `n=1.409`)** 
 
 ## 🌐 Uso da API REST (`FastAPI`)
 
-Com a API em execução, acesse a documentação interativa **Swagger UI** em:
-👉 `http://localhost:8000/docs`
+Com a API em execução, abra [Swagger UI](http://localhost:8000/docs), selecione
+`POST /predict`, clique em **Try it out**, preencha o exemplo e clique em
+**Execute**. O contrato completo também está em
+[OpenAPI JSON](http://localhost:8000/openapi.json).
+
+Cada chamada de `/predict` recebe **um cliente** como objeto JSON.
+Os nomes dos campos e os valores categóricos diferenciam maiúsculas de minúsculas.
 
 ### 1. Health Check (`GET /health`)
 
 ```bash
-curl http://localhost:8000/health
+curl --fail-with-body http://localhost:8000/health
 ```
 
 ```json
@@ -135,35 +204,55 @@ curl http://localhost:8000/health
 }
 ```
 
+No PowerShell, use `Invoke-RestMethod http://localhost:8000/health`.
+O endpoint pode retornar HTTP 200 com `model_loaded: false`: isso indica que a
+API está respondendo, mas ainda não pode realizar predições.
+
 ### 2. Predição de Propensão de Churn (`POST /predict`)
 
-```bash
-curl -X POST http://localhost:8000/predict \
-  -H "Content-Type: application/json" \
-  -d '{
-    "gender": "Female",
-    "SeniorCitizen": 0,
-    "Partner": "No",
-    "Dependents": "No",
-    "tenure": 2,
-    "PhoneService": "Yes",
-    "MultipleLines": "No",
-    "InternetService": "Fiber optic",
-    "OnlineSecurity": "No",
-    "OnlineBackup": "No",
-    "DeviceProtection": "No",
-    "TechSupport": "No",
-    "StreamingTV": "Yes",
-    "StreamingMovies": "Yes",
-    "Contract": "Month-to-month",
-    "PaperlessBilling": "Yes",
-    "PaymentMethod": "Electronic check",
-    "MonthlyCharges": 95.5,
-    "TotalCharges": 191.0
-  }'
+Salve o conteúdo abaixo como `cliente.json` na raiz do projeto, em UTF-8:
+
+```json
+{
+  "gender": "Female",
+  "SeniorCitizen": 0,
+  "Partner": "No",
+  "Dependents": "No",
+  "tenure": 2,
+  "PhoneService": "Yes",
+  "MultipleLines": "No",
+  "InternetService": "Fiber optic",
+  "OnlineSecurity": "No",
+  "OnlineBackup": "No",
+  "DeviceProtection": "No",
+  "TechSupport": "No",
+  "StreamingTV": "Yes",
+  "StreamingMovies": "Yes",
+  "Contract": "Month-to-month",
+  "PaperlessBilling": "Yes",
+  "PaymentMethod": "Electronic check",
+  "MonthlyCharges": 95.5,
+  "TotalCharges": 191.0
+}
 ```
 
-Exemplo de resposta:
+**Bash (Linux, macOS ou Git Bash):**
+
+```bash
+curl --fail-with-body -X POST http://localhost:8000/predict \
+  -H "Content-Type: application/json" \
+  --data-binary @cliente.json
+```
+
+**Windows PowerShell:**
+
+```powershell
+$payload = Get-Content -Raw -Encoding UTF8 .\cliente.json
+Invoke-RestMethod -Method Post -Uri http://localhost:8000/predict `
+  -ContentType "application/json; charset=utf-8" -Body $payload
+```
+
+Exemplo ilustrativo de resposta HTTP 200; os valores dependem do modelo carregado:
 
 ```json
 {
@@ -171,6 +260,98 @@ Exemplo de resposta:
   "churn_probability": 0.9108,
   "risk_level": "Alto",
   "model_version": "1.0.0"
+}
+```
+
+| Campo | Significado |
+| --- | --- |
+| `churn_prediction` | Classe prevista pelo modelo: `Yes` (cancelamento) ou `No`. |
+| `churn_probability` | Probabilidade estimada entre 0 e 1, arredondada a quatro casas decimais. |
+| `risk_level` | Faixa operacional de risco, calculada antes do arredondamento. |
+| `model_version` | Versão configurada na aplicação. |
+
+| Faixa de risco | Probabilidade de churn |
+| --- | --- |
+| Baixo | Menor que 0,35 |
+| Médio | De 0,35 até menos de 0,65 |
+| Alto | A partir de 0,65 |
+
+### 3. Consumir a API com Python
+
+Salve este exemplo como `consultar_api.py`, ao lado de `cliente.json`, e execute
+`uv run python consultar_api.py` (ou `python consultar_api.py` no ambiente ativado).
+Ele utiliza apenas a biblioteca padrão do Python:
+
+```python
+import json
+from pathlib import Path
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+payload = json.loads(Path("cliente.json").read_text(encoding="utf-8-sig"))
+request = Request(
+    "http://localhost:8000/predict",
+    data=json.dumps(payload).encode("utf-8"),
+    headers={"Content-Type": "application/json"},
+    method="POST",
+)
+
+try:
+    with urlopen(request, timeout=30) as response:
+        result = json.load(response)
+    print(f"Predição: {result['churn_prediction']}")
+    print(f"Probabilidade: {result['churn_probability']:.2%}")
+    print(f"Risco: {result['risk_level']}")
+except HTTPError as error:
+    print(f"Erro HTTP {error.code}: {error.read().decode('utf-8')}")
+```
+
+### 4. Cliente novo sem cobrança acumulada
+
+`TotalCharges` é o único campo opcional: pode ser omitido ou enviado como `null`.
+O pipeline imputa o valor usando a mediana aprendida no treinamento.
+Por exemplo, adapte o arquivo existente no PowerShell:
+
+```powershell
+$clienteNovo = Get-Content -Raw -Encoding UTF8 .\cliente.json | ConvertFrom-Json
+$clienteNovo.tenure = 0
+$clienteNovo.TotalCharges = $null
+Invoke-RestMethod -Method Post -Uri http://localhost:8000/predict `
+  -ContentType "application/json; charset=utf-8" -Body ($clienteNovo | ConvertTo-Json)
+```
+
+### 5. Validação de entrada e erros
+
+| Campo ou grupo | Valores aceitos |
+| --- | --- |
+| `gender` | `Female`, `Male` |
+| `SeniorCitizen` | `0`, `1` |
+| `tenure` | Inteiro de 0 a 120 meses |
+| `MonthlyCharges`, `TotalCharges` | Valores numéricos não negativos; `TotalCharges` também aceita `null` |
+| `Partner`, `Dependents`, `PhoneService`, `PaperlessBilling` | `Yes`, `No` |
+| `MultipleLines` | `Yes`, `No`, `No phone service` |
+| `InternetService` | `DSL`, `Fiber optic`, `No` |
+| `OnlineSecurity`, `OnlineBackup`, `DeviceProtection`, `TechSupport`, `StreamingTV`, `StreamingMovies` | `Yes`, `No`, `No internet service` |
+| `Contract` | `Month-to-month`, `One year`, `Two year` |
+| `PaymentMethod` | `Electronic check`, `Mailed check`, `Bank transfer (automatic)`, `Credit card (automatic)` |
+
+Para experimentar um erro de validação, altere `"tenure": 2` para `"tenure": -1`
+em `cliente.json` e repita a chamada. A API retorna **HTTP 422**, com os campos
+inválidos em `detail`; o caminho `loc` identifica, por exemplo, `["body", "tenure"]`.
+Restaure o valor válido após o teste.
+
+| Situação | Como resolver |
+| --- | --- |
+| HTTP 422 | Confira os campos obrigatórios, categorias e limites acima. |
+| HTTP 503 em `/predict` | Verifique se `models/champion_model.joblib` existe, treine se necessário e reinicie a API. |
+| Conexão recusada | Inicie o servidor e confira o endereço e a porta usados na requisição. |
+| Falha ao iniciar após carregar o modelo | Consulte o log e confirme que está usando o ambiente de dependências do projeto. |
+
+Quando o modelo estiver ausente, `/predict` retorna:
+
+```json
+{
+  "detail": "Modelo campeão ainda não carregado para inferência."
 }
 ```
 
